@@ -203,21 +203,27 @@ document.getElementById("cadastrarEvento").addEventListener("click", async () =>
   }
 });
 
+// IMPORTAÇÃO DE VÁRIOS TORNEIOS
 document.getElementById("importarTorneio").addEventListener("click", async () => {
-  const link = document.getElementById("linkTorneio").value.trim();
+  const linksTexto = document.getElementById("linkTorneio").value.trim();
   const rodadas = Number(document.getElementById("rodadasTorneio").value);
   const eventoId = document.getElementById("eventoSelecionado").value;
   const mensagemImportacao = document.getElementById("mensagemImportacao");
   const botao = document.getElementById("importarTorneio");
   const token = localStorage.getItem("lbx_token");
 
+  // Separa os links por linha e remove duplicados
+  const links = [...new Set(
+    linksTexto.split(/\r?\n/).map(link => link.trim()).filter(Boolean)
+  )];
+
   if (!eventoId) {
     mensagemImportacao.textContent = "Selecione o evento.";
     return;
   }
 
-  if (!link) {
-    mensagemImportacao.textContent = "Informe o link do torneio.";
+  if (links.length === 0) {
+    mensagemImportacao.textContent = "Cole pelo menos um link.";
     return;
   }
 
@@ -227,37 +233,76 @@ document.getElementById("importarTorneio").addEventListener("click", async () =>
   }
 
   botao.disabled = true;
-  mensagemImportacao.textContent = "Importando torneio. Aguarde...";
+
+  let sucessos = 0;
+  const falhas = [];
 
   try {
-    const resposta = await fetch(
-      `${SUPABASE_URL}/functions/v1/dynamic-processor`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: SUPABASE_KEY,
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          url: link,
-          rodadas: rodadas,
-          event_id: eventoId
-        })
+    for (let i = 0; i < links.length; i++) {
+      mensagemImportacao.textContent =
+        `Importando torneio ${i + 1} de ${links.length}...`;
+
+      try {
+        const resposta = await fetch(
+          `${SUPABASE_URL}/functions/v1/dynamic-processor`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              url: links[i],
+              rodadas: rodadas,
+              event_id: eventoId
+            })
+          }
+        );
+
+        const dados = await resposta.json();
+
+        if (!resposta.ok || !dados.sucesso) {
+          throw new Error(
+            dados.erro || dados.message || "Erro na importação."
+          );
+        }
+
+        sucessos++;
+
+        mensagemImportacao.textContent =
+          `Importando ${i + 1} de ${links.length}... ` +
+          `Concluídos: ${sucessos}.`;
+
+      } catch (erro) {
+        falhas.push({
+          link: links[i],
+          erro: erro.message
+        });
       }
-    );
-
-    const dados = await resposta.json();
-
-    if (!resposta.ok || !dados.sucesso) {
-      throw new Error(dados.erro || dados.message || "Erro na importação.");
     }
 
-    mensagemImportacao.textContent =
-      `Importação concluída! Jogadores: ${dados.jogadores_importados}. Partidas: ${dados.partidas_importadas}.`;
+    let resumo =
+      `Processo concluído! ${sucessos} de ${links.length} torneios importados.`;
+
+    if (falhas.length > 0) {
+      resumo += ` ${falhas.length} falharam.`;
+      resumo += "\n\nLinks com erro:\n";
+
+      falhas.forEach(f => {
+        resumo += `\n${f.link}\nErro: ${f.erro}\n`;
+      });
+    }
+
+    mensagemImportacao.textContent = resumo;
+
+    if (falhas.length > 0) {
+      console.error("Falhas na importação:", falhas);
+    }
 
   } catch (erro) {
-    mensagemImportacao.textContent = erro.message;
+    mensagemImportacao.textContent =
+      "Erro durante o processo: " + erro.message;
   } finally {
     botao.disabled = false;
   }
